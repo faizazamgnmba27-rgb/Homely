@@ -44,6 +44,15 @@ class BillDetailsScreen extends ConsumerWidget {
             icon: const Icon(Icons.delete_outline, color: HomelyColors.danger),
             tooltip: 'Delete Bill',
             onPressed: () async {
+              final bill = billAsync.valueOrNull;
+              if (bill == null || bill.status != 'paid') {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Only paid bills can be deleted. Mark this bill as paid first.'),
+                  ),
+                );
+                return;
+              }
               final confirmed = await HomelyConfirmDialog.show(
                 context,
                 title: 'Delete Bill',

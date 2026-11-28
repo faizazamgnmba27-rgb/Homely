@@ -7,7 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../app/theme/homely_colors.dart';
 import '../../../core/constants/spacing.dart';
 import '../../../core/database/app_database.dart';
-import '../../../core/services/sms_bill_parser.dart';
+import '../../../core/services/email_bill_service.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/utils/date_formatter.dart';
 import '../../../core/widgets/homely_badge.dart';
@@ -21,12 +21,43 @@ class BillsScreen extends ConsumerWidget {
 
   Future<void> _importBillsFromSms(BuildContext context, WidgetRef ref) async {
     try {
-      final parsed = await SmsBillParser.fetchAndParseBills();
+      final parsed = await EmailBillService.fetchBillsFromGmail();
+      final payments = await EmailBillService.fetchPaymentEmails();
+      final repo = ref.read(billsRepositoryProvider);
+
+      int autoPaidCount = 0;
+      if (payments.isNotEmpty) {
+        final activeBills = await repo.watchActiveBills().first;
+        for (final p in payments) {
+          final match = activeBills.where((b) =>
+              b.status == 'upcoming' &&
+              (b.provider.toLowerCase().contains(p.provider.toLowerCase()) ||
+                  b.name.toLowerCase().contains(p.provider.toLowerCase())));
+          for (final bill in match) {
+            await repo.markBillAsPaid(
+              billId: bill.id,
+              actualAmountPaise: p.amountPaise,
+              paymentDate: p.smsDate,
+              notes: 'Auto-deducted from payment email',
+            );
+            autoPaidCount++;
+          }
+        }
+      }
+
       if (!context.mounted) return;
-      if (parsed.isEmpty) {
+      if (autoPaidCount > 0) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No credit card or utility bill SMS found.')),
+          SnackBar(content: Text('Marked $autoPaidCount bill(s) as paid from payment emails!')),
         );
+      }
+
+      if (parsed.isEmpty) {
+        if (autoPaidCount == 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No credit card or utility bill emails found.')),
+          );
+        }
         return;
       }
 
@@ -225,17 +256,36 @@ class BillsScreen extends ConsumerWidget {
                   FilledButton(
                     onPressed: () async {
                       final paise = CurrencyFormatter.parseToPaise(amountController.text);
-                      final repo = ref.read(billsRepositoryProvider);
-                      await repo.markBillAsPaid(
-                        billId: bill.id,
-                        actualAmountPaise: paise,
-                        paymentDate: paymentDate,
-                      );
-                      if (context.mounted) {
-                        Navigator.pop(context);
+                      if (paise <= 0) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('${bill.name} marked as paid!')),
+                          const SnackBar(content: Text('Please enter a valid amount')),
                         );
+                        return;
+                      }
+                      try {
+                        final repo = ref.read(billsRepositoryProvider);
+                        await repo.markBillAsPaid(
+                          billId: bill.id,
+                          actualAmountPaise: paise,
+                          paymentDate: paymentDate,
+                        );
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+                        if (context.mounted) {
+                          final msg = bill.recurrence != 'one_time'
+                              ? '${bill.name} marked as paid! Next due date updated.'
+                              : '${bill.name} marked as paid!';
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(msg)),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Error marking bill as paid: $e')),
+                          );
+                        }
                       }
                     },
                     style: FilledButton.styleFrom(
@@ -276,8 +326,8 @@ class BillsScreen extends ConsumerWidget {
         ),
         actions: [
           IconButton(
-            icon: Icon(Icons.sms_outlined, color: accent, size: 22),
-            tooltip: 'Fetch Bills from SMS',
+            icon: Icon(Icons.email_outlined, color: accent, size: 22),
+            tooltip: 'Fetch Bills from Email',
             onPressed: () => _importBillsFromSms(context, ref),
           ),
           IconButton(

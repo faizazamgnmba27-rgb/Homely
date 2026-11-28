@@ -45,3 +45,7 @@ migrate_working_dir/
 # Symbol and debug files
 *.symbols
 *.map
+
+# Android release keystore
+android/key.properties
+android/app/upload-keystore.jks

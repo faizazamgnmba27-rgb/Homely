@@ -57,7 +57,10 @@ class BillsRepository {
   }
 
   Future<int> deleteBill(String id) {
-    return (_db.delete(_db.bills)..where((b) => b.id.equals(id))).go();
+    return _db.transaction(() async {
+      await (_db.delete(_db.billPayments)..where((p) => p.billId.equals(id))).go();
+      return (_db.delete(_db.bills)..where((b) => b.id.equals(id))).go();
+    });
   }
 
   /// Marks bill as paid: logs payment, adds to expenses, and advances next recurring cycle if applicable

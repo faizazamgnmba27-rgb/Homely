@@ -94,6 +94,49 @@ class SmsBillParser {
     return results;
   }
 
+  static List<ParsedSmsBill> parseFromText(String rawText) {
+    final now = DateTime.now();
+    final lines = rawText.split(RegExp(r'\n{2,}')).where((s) => s.trim().isNotEmpty).toList();
+    final List<ParsedSmsBill> results = [];
+    final Set<String> seenKeys = {};
+
+    for (final body in lines) {
+      final amountMatch = _amountRegex.firstMatch(body);
+      if (amountMatch == null) continue;
+
+      final amountStr = amountMatch.group(1)!.replaceAll(',', '');
+      final amountDouble = double.tryParse(amountStr);
+      if (amountDouble == null || amountDouble <= 0) continue;
+
+      final amountPaise = (amountDouble * 100).round();
+      final dueDate = _extractDueDate(body, now);
+      final provider = _extractProvider('', body);
+      final isCreditCard = RegExp(
+        r'credit\s*card|card\s*ending|statement|total\s*(?:amount\s*)?due|min(?:imum)?\s*due',
+        caseSensitive: false,
+      ).hasMatch(body);
+      final category = isCreditCard ? 'Credit Card' : _extractCategory(body);
+      final name = isCreditCard ? '$provider Credit Card' : '$provider $category';
+
+      final dedupKey = '${name}_${amountPaise}_${dueDate.year}-${dueDate.month}-${dueDate.day}';
+      if (seenKeys.contains(dedupKey)) continue;
+      seenKeys.add(dedupKey);
+
+      results.add(
+        ParsedSmsBill(
+          name: name,
+          provider: provider,
+          category: category,
+          amountPaise: amountPaise,
+          dueDate: dueDate,
+          rawBody: body.trim(),
+          smsDate: now,
+        ),
+      );
+    }
+    return results;
+  }
+
   static DateTime _extractDueDate(String body, DateTime smsDate) {
     final match = _dueDateRegex.firstMatch(body);
     if (match != null) {
